@@ -21,7 +21,7 @@ export function controllerView(snapshot, clock, connected) {
   const player=p.players.find(x=>x.player_id===own.player_id);
   const base={room:snapshot.room_id,label:p.round===4?'RIFF RAFF ROYALE':`ROUND ${p.round}`,
     player:player?{name:player.name,characterId:player.character_id}:null,
-    draftSupport:p.capabilities?.answer_drafts===true,deadline:p.deadline_ms,canAct:connected && clock.remaining(p.deadline_ms)>0};
+    draftSupport:p.capabilities?.answer_drafts===true,deadline:p.deadline_ms,paused:p.paused===true,pausedRemaining:p.paused_remaining_ms,canAct:connected && p.paused!==true && clock.remaining(p.deadline_ms)>0};
   if(p.phase==='CLOSED')return {...base,kind:'closed',reason:p.reason};
   if(p.phase==='LOBBY')return {...base,kind:'lobby',players:p.players.map(x=>({name:x.name,characterId:x.character_id}))};
   if(['WRITING','ROYALE_WRITING'].includes(p.phase))return {...base,kind:p.phase==='WRITING'?'write':'royale-write',assignments:(own.assignments||[]).map(a=>({id:a.assignment_id,prompt:promptView(a.prompt,p.phase==='ROYALE_WRITING'&&p.round===4),accepted:a.committed?a.text:null,dunce:a.dunce===true,dunceChoices:p.capabilities?.dunce_answers===true?(a.dunce_choices||[]).map(o=>({id:o.option_id,text:o.text})):[]}))};

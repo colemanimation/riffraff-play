@@ -1,11 +1,11 @@
 import { CHARACTERS, ServerClock, PrivateStore, Outbox, newId, codepointLength, draftKey, totalTokens, validAllocation, acceptSnapshot } from './core.js';
-import { controllerView, commandEnvelope, PROTOCOL } from './adapter.js?controller=dunce-v01';
+import { controllerView, commandEnvelope, PROTOCOL } from './adapter.js?controller=pause-v01';
 import { RoomTransport, ServiceError } from './transport.js?relay=20261017';
-import { renderView, updateHeader } from './view.js?controller=dunce-v01';
+import { renderView, updateHeader } from './view.js?controller=pause-v01';
 import { ImageReview, imageReviewEnabled } from './image-review.js';
 import {patchView} from './input-view.js';
 import {DraftSync} from './draft-sync.js';
-import {clearRoomInputs,clearRoomSession} from './session-reset.js?controller=dunce-v01';
+import {clearRoomInputs,clearRoomSession} from './session-reset.js?controller=pause-v01';
 
 const $=selector=>document.querySelector(selector);
 const imageReview=new ImageReview(imageReviewEnabled);
@@ -22,7 +22,7 @@ let composing=false,draftSaveTimer=null;
 const draftStatuses=new Map();
 const draftMessages={saving:'Saving draft…',saved:'Draft saved to the room',local:'Draft kept on this phone; waiting to save', 'too-long':'Keep your answer within 120 characters'};
 const announce=text=>{$('#announcement').textContent=text;};
-const errors={INVALID_DUNCE_OPTION:'That Dunce choice is no longer available. Choose another answer.',DUNCE_UNAVAILABLE:'Dunce choices are not available for this prompt. Write your own answer.',CONNECTION_BUSY:'Connections are temporarily busy. Wait a minute, then try again.',HEARTH_UNREACHABLE:'Could not reach Hearth. Check the room code, keep the host’s Hearth app open and try again in a minute.',CHARACTER_TAKEN:'That character was just chosen. Choose another.',NAME_TAKEN:'That name is already in the room. Choose another name.',INVALID_NAME:'Enter a name of up to 12 characters. Clank is reserved.',ROOM_FULL:'This room is full.',GAME_STARTED:'This game has already started.',UNAUTHORIZED:'Your room session is no longer available. Join again.',NOT_FOUND:'That room could not be found.',ROOM_NOT_FOUND:'That room could not be found.',STALE_PHASE:'That round has closed. The room did not accept this input.',WRONG_PHASE:'That action is no longer open.',INVALID_ANSWER:'Write an answer of 1–120 characters.',INELIGIBLE:'You cannot vote for that answer.',ANSWER_COMMITTED:'The room already has your answer.',VOTE_COMMITTED:'The room already has your vote.',TOKEN_BUDGET:'Use at most three tokens.',PROTOCOL_MISMATCH:'The room and controller versions do not match.'};
+const errors={GAME_PAUSED:'The host paused the game. Try again when it resumes.',INVALID_DUNCE_OPTION:'That Dunce choice is no longer available. Choose another answer.',DUNCE_UNAVAILABLE:'Dunce choices are not available for this prompt. Write your own answer.',CONNECTION_BUSY:'Connections are temporarily busy. Wait a minute, then try again.',HEARTH_UNREACHABLE:'Could not reach Hearth. Check the room code, keep the host’s Hearth app open and try again in a minute.',CHARACTER_TAKEN:'That character was just chosen. Choose another.',NAME_TAKEN:'That name is already in the room. Choose another name.',INVALID_NAME:'Enter a name of up to 12 characters. Clank is reserved.',ROOM_FULL:'This room is full.',GAME_STARTED:'This game has already started.',UNAUTHORIZED:'Your room session is no longer available. Join again.',NOT_FOUND:'That room could not be found.',ROOM_NOT_FOUND:'That room could not be found.',STALE_PHASE:'That round has closed. The room did not accept this input.',WRONG_PHASE:'That action is no longer open.',INVALID_ANSWER:'Write an answer of 1–120 characters.',INELIGIBLE:'You cannot vote for that answer.',ANSWER_COMMITTED:'The room already has your answer.',VOTE_COMMITTED:'The room already has your vote.',TOKEN_BUDGET:'Use at most three tokens.',PROTOCOL_MISMATCH:'The room and controller versions do not match.'};
 const explain=e=>errors[e.code||e.error||e.message]||'The room could not confirm that request. Reconnect and try again.';
 const allocationKey=()=>snapshot?`${snapshot.room_id}/${snapshot.game_id}/${snapshot.phase_id}`:'';
 const semanticKey=key=>`${snapshot.game_id}/${snapshot.phase_id}/${key}`;
@@ -55,11 +55,11 @@ function render(force=false){
   tick();
 }
 function tick(){
-  const v=currentView(),remaining=clock.remaining(v.deadline);const timer=$('.timer');
+  const v=currentView(),remaining=v.paused?Math.max(0,Math.ceil(v.pausedRemaining/1000)):clock.remaining(v.deadline);const timer=$('.timer');
   const prompt=['write','royale-write'].includes(v.kind)?(v.assignments?.[active]||v.assignments?.[0])?.prompt:v.kind==='royale'?v.prompt:null;
   imageReview.sync(snapshot?`${snapshot.room_id}/${snapshot.game_id}/${snapshot.phase_id}`:null,remaining,connected,{kind:v.kind,prompt});
-  if(timer)timer.textContent=remaining===null?'Waiting':`${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,'0')}`;
-  if(remaining===0)for(const b of $('#app').querySelectorAll('button[type=submit],[data-vote],[data-token],[data-action=tokens],[data-action=dunce],[data-dunce-choice]'))b.disabled=true;
+  if(timer)timer.textContent=v.paused?'Paused '+Math.floor(remaining/60)+':'+String(remaining%60).padStart(2,'0'):remaining===null?'Waiting':`${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,'0')}`;
+  if(v.paused||remaining===0)for(const b of $('#app').querySelectorAll('button[type=submit],[data-vote],[data-token],[data-action=tokens],[data-action=dunce],[data-dunce-choice]'))b.disabled=true;
   if(remaining!==null&&remaining<=2)void draftSync.flush();
 }
 function connection(ok,e){
@@ -137,7 +137,7 @@ async function send(key,command){
     else{connected=false;connection(false);error='Delivery is uncertain. Reconnecting will retry the same request safely.';}
   }finally{sending.delete(command.command_id);render();}
 }
-function retryPending(){for(const [key,command]of Object.entries(outbox.items))if(command.room_id===session?.room_id&&!acks[command.command_id])send(key,command);}
+function retryPending(){if(snapshot?.public?.paused)return;for(const [key,command]of Object.entries(outbox.items))if(command.room_id===session?.room_id&&!acks[command.command_id])send(key,command);}
 function submit(type,key,fields){
   const v=currentView();if(!snapshot||!connected||!v.canAct){error='Wait for the room to reconnect or open this input.';render();return;}
   error='';const fullKey=semanticKey(key);const cmd=outbox.begin(fullKey,commandEnvelope(snapshot,type,fields));send(fullKey,cmd);
@@ -230,3 +230,4 @@ function suspend(){persistDrafts();savePosition();if(!composing)void draftSync.f
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')resume();else suspend();});window.addEventListener('pagehide',suspend);window.addEventListener('pageshow',resume);window.addEventListener('online',resume);window.addEventListener('offline',()=>connection(false));
 window.visualViewport?.addEventListener('resize',()=>{if(document.activeElement?.tagName==='TEXTAREA')document.activeElement.scrollIntoView({block:'nearest',behavior:'instant'});});
 applyPreferences();render(true);setInterval(tick,250);if(session)transport.start(session);
+
